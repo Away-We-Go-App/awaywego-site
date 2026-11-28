@@ -62,6 +62,9 @@ button:disabled { opacity: .65; cursor: default; }
 #selection small { display: block; margin-top: .22rem; color: var(--muted); font-size: .81rem; overflow-wrap: anywhere; }
 #selection-toggle { margin-top: .12rem; }
 #review { margin: 1.2rem 0 0; padding-top: 1.12rem; border-top: 1px solid var(--line); }
+.awaiting-retry #intro { display: none; }
+.awaiting-retry #review { display: flex; flex-direction: column; margin-top: .8rem; padding-top: .8rem; }
+.awaiting-retry #send { order: -1; margin-bottom: .85rem; }
 label { display: block; font-weight: 650; }
 input[type=text] {
   display: block; margin-top: .38rem; padding: .68rem .8rem; border: 1px solid #87918d;
@@ -77,7 +80,7 @@ input[type=text] {
 .sent-mark path { fill: none; stroke: #365c49; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 #receipt-title { font-size: clamp(2.1rem, 8vw, 2.7rem); text-wrap: pretty; }
 #receipt-title:focus { outline: none; }
-#receipt-detail { margin: .65rem 0 0; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; }
+#receipt-detail { margin: .65rem 0 0; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere; white-space: pre-line; }
 #again, #reload { border-color: #9d8f78; background: transparent; color: var(--ink); }
 footer { margin-top: 2rem; font-size: .87rem; }
 footer a { display: inline-flex; min-height: 44px; align-items: center; color: var(--muted); }
