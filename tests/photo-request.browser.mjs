@@ -60,6 +60,10 @@ for (const [engine, browserType] of Object.entries({ chromium, webkit })) {
       const sample = await readFile(path.join(root, 'app-icon.png'));
       await page.locator('#files').setInputFiles(['one.png', 'two.png'].map(name =>
         ({ name, buffer: sample, mimeType: 'image/png' })));
+      const thumbnail = await page.getByRole('button', { name: 'Remove photo 1' }).boundingBox();
+      const nameField = await page.getByLabel('Your name or nickname').boundingBox();
+      assert.ok(thumbnail && nameField && thumbnail.y + thumbnail.height <= nameField.y);
+      assert.equal(await page.getByRole('button', { name: 'Add photos', exact: true }).isVisible(), true);
       await page.locator('#name').fill('A'.repeat(61));
       await page.locator('#send').click();
       await page.getByText('Use a name or nickname up to 60 characters.').waitFor();
@@ -72,7 +76,9 @@ for (const [engine, browserType] of Object.entries({ chromium, webkit })) {
       assert.equal(ids.length, 3);
       assert.notEqual(ids[0], ids[1]);
       assert.equal(ids[1], ids[2]);
-      assert.match(await page.locator('#status').innerText(), /Sent 2 photos to Alex/);
+      assert.equal(await page.getByRole('heading', { name: 'Sent 2 photos to Alex' }).isVisible(), true);
+      assert.match(await page.locator('#receipt-detail').innerText(), /Alex can save them until/);
+      assert.equal(await page.locator('#receipt-title').evaluate(node => node === document.activeElement), true);
       await page.locator('#again').click();
       assert.equal(await page.locator('#name').inputValue(), 'June');
       await page.locator('#files').setInputFiles(Array.from({ length: 21 }, (_, i) =>

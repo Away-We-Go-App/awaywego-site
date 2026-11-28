@@ -43,18 +43,25 @@ function render() {
       remove.type = 'button';
       remove.textContent = '×';
       remove.setAttribute('aria-label', `Remove photo ${index + 1}`);
-      remove.onclick = () => { URL.revokeObjectURL(entry.preview); entries.splice(index, 1); render(); };
+      remove.onclick = () => {
+        URL.revokeObjectURL(entry.preview);
+        entries.splice(index, 1);
+        render();
+        const remaining = el('selection').querySelectorAll('button');
+        (remaining[Math.min(index, remaining.length - 1)] ?? el('choose')).focus();
+      };
       item.append(remove);
     }
     return item;
   }));
-  el('selection-summary').hidden = !entries.length;
+  document.body.classList.toggle('has-selection', entries.length > 0);
+  el('selection-count').hidden = !entries.length;
   el('selection-count').textContent = `${entries.length} photo${entries.length === 1 ? '' : 's'} selected${delivered ? ` · ${delivered} uploaded` : ''}`;
   el('selection-toggle').hidden = entries.length <= collapsedSelectionCount;
   el('selection-toggle').textContent = selectionExpanded ? 'Show fewer' : 'Show all';
   el('selection-toggle').setAttribute('aria-expanded', String(selectionExpanded));
   el('selection-toggle').setAttribute('aria-label', selectionExpanded ? `Show only the first ${collapsedSelectionCount} of ${entries.length} selected photos` : `Show all ${entries.length} selected photos`);
-  el('choose').textContent = entries.length ? 'Choose more photos' : 'Choose photos';
+  el('choose').textContent = entries.length ? 'Add photos' : 'Choose photos';
   el('choose').classList.toggle('secondary', entries.length > 0);
   el('choose').disabled = sending || closed;
   el('name').disabled = sending || entries.some(entry => entry.attempted);
@@ -63,30 +70,44 @@ function render() {
   el('send').textContent = sending ? 'Sending…' : `${entries.some(entry => entry.attempted) ? 'Retry' : 'Send'} ${pending.length} photo${pending.length === 1 ? '' : 's'}`;
 }
 
-function receipt() {
+function showReceipt(complete) {
   const delivered = entries.filter(entry => entry.expires);
   const remaining = entries.length - delivered.length;
   const messages = [];
   if (delivered.length) {
     const firstExpiry = new Date(Math.min(...delivered.map(entry => entry.expires)));
-    const deadline = firstExpiry.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-    messages.push(`Sent ${delivered.length} photo${delivered.length === 1 ? '' : 's'} to ${owner}. ${delivered.length === 1 ? 'It' : 'They'} can be downloaded until ${deadline}.`);
+    const date = firstExpiry.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).replaceAll(' ', '\u00a0');
+    const time = firstExpiry.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).replaceAll(' ', '\u00a0');
+    const title = `Sent ${delivered.length} photo${delivered.length === 1 ? '' : 's'} to ${owner}`;
+    const recipient = owner === 'the organizer' ? 'The organizer' : owner;
+    const detail = `${recipient} can save ${delivered.length === 1 ? 'it' : 'them'} until ${date} at ${time}.`;
+    if (complete) {
+      el('message').textContent = '';
+      el('receipt-title').textContent = title;
+      el('receipt-detail').textContent = detail;
+      el('receipt').hidden = false;
+      el('intro').hidden = true;
+      document.body.classList.add('sent');
+      el('receipt-title').focus();
+      return;
+    }
+    messages.push(`${title}. ${detail}`);
   } else {
     messages.push('We couldn’t confirm that any photos were sent.');
   }
-  if (closed) {
-    if (remaining) messages.push(`The request closed before we could confirm the other ${remaining}. Ask the organizer which photos arrived.`);
-    return messages.join('\n');
+  if (remaining) {
+    messages.push(closed
+      ? `The request closed before we could confirm the other ${remaining}. Ask the organizer which photos arrived.`
+      : `${remaining} photo${remaining === 1 ? ' still needs' : 's still need'} to be sent.`);
   }
-  if (remaining) messages.push(`${remaining} photo${remaining === 1 ? ' still needs' : 's still need'} to be sent.`);
-  return messages.join('\n');
+  el('message').textContent = messages.join('\n');
 }
 
 el('choose').onclick = () => el('files').click();
 el('selection-toggle').onclick = () => { selectionExpanded = !selectionExpanded; render(); el('selection-toggle').focus(); };
 el('files').onchange = () => {
   for (const file of el('files').files) {
-    if (entries.length >= 100) { el('status').textContent = 'Choose up to 100 photos per batch.'; break; }
+    if (entries.length >= 100) { el('message').textContent = 'Choose up to 100 photos per batch.'; break; }
     entries.push({ file, id: crypto.randomUUID(), preview: URL.createObjectURL(file) });
   }
   el('files').value = '';
@@ -108,7 +129,7 @@ el('request').onsubmit = async event => {
   try {
     for (const entry of entries) {
       if (entry.expires) continue;
-      el('status').textContent = `Sending photo ${entries.indexOf(entry) + 1} of ${entries.length}. Keep this page open.`;
+      el('message').textContent = `Sending photo ${entries.indexOf(entry) + 1} of ${entries.length}. Keep this page open.`;
       try {
         // Retain the exact bytes for a lost-response retry on this page.
         entry.jpeg ??= await printableJPEG(entry.file);
@@ -119,7 +140,7 @@ el('request').onsubmit = async event => {
           { onWait: delay => {
             const seconds = Math.max(1, Math.ceil(delay / 1_000));
             const sent = entries.filter(photo => photo.expires).length;
-            el('status').textContent = `${sent} of ${entries.length} sent. Sending will resume in ${seconds} second${seconds === 1 ? '' : 's'}. Keep this page open.`;
+            el('message').textContent = `${sent} of ${entries.length} sent. Sending will resume in ${seconds} second${seconds === 1 ? '' : 's'}. Keep this page open.`;
           } }
         );
         const expires = Date.parse(ack.expiresAt);
@@ -138,7 +159,7 @@ el('request').onsubmit = async event => {
     render();
   }
   const complete = entries.length > 0 && entries.every(entry => entry.expires);
-  el('status').textContent = receipt();
+  showReceipt(complete);
   if (complete || closed) {
     el('request').hidden = true;
     el('again').hidden = closed;
@@ -150,7 +171,10 @@ el('request').onsubmit = async event => {
 };
 
 el('again').onclick = () => {
-  el('status').textContent = '';
+  document.body.classList.remove('sent');
+  el('receipt').hidden = true;
+  el('intro').hidden = false;
+  el('message').textContent = '';
   el('again').hidden = true;
   el('request').hidden = false;
   render();
