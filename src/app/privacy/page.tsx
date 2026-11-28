@@ -23,6 +23,12 @@ export default function PrivacyPage() {
         information you choose to include in your books or trip drafts.
       </p>
       <p>
+        When you send photos through a trip invitation, the organizer receives
+        the photos you choose and the name you enter. The organizer can save a
+        copy to Apple Photos and their trip book. We remove the transfer copy
+        after confirmed pickup. Uncollected uploads expire after 72 hours.
+      </p>
+      <p>
         We use that information to operate the service, secure accounts, support
         your use of the product, and process transactions when paid features are
         offered. We do not sell your personal information.

@@ -37,3 +37,15 @@ This entry opens the app without selecting a draft or applying a promo code.
 
 Apple references: [Supporting associated domains](https://developer.apple.com/documentation/xcode/supporting-associated-domains)
 and [Debugging universal links](https://developer.apple.com/documentation/technotes/tn3155-debugging-universal-links).
+
+## Guest photo invitations
+
+The app shares `/photos#staging/<capability>` or `/photos#production/<capability>`.
+The dedicated static page has no analytics, cookies, or referrer. Configure the
+public AWG project references `AWG_PHOTO_PROJECT_STAGING` and
+`AWG_PHOTO_PROJECT_PRODUCTION` on the site before enabling the corresponding
+trip-photo-requests relay. Guests grant the named organizer a copy only when
+they press Send. Uncollected uploads expire after 72 hours.
+
+Run `node --test tests/photo-request-*.test.mjs` and
+`CHROME_CHANNEL=chrome node --test tests/photo-request.browser.mjs` for the guest flow.
