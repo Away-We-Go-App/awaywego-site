@@ -47,5 +47,21 @@ public AWG project references `AWG_PHOTO_PROJECT_STAGING` and
 trip-photo-requests relay. Guests grant the named organizer a copy only when
 they press Send. Uncollected uploads expire after 72 hours.
 
+The shared form in `public/photos/invite.html`, upload controller, control styles,
+JPEG and retry modules, and their unit tests come from
+[`travel-stack-ios/packages/photo-requests-web`](https://github.com/Away-We-Go-App/travel-stack-ios/tree/main/packages/photo-requests-web).
+Edit those files once in the package, run `node sync.mjs` there and check both
+sites with `node sync.mjs --check`. The site build checks its own pinned digest
+with `node scripts/check-photo-request.mjs invite.html`.
+
+Keep the trip copy, date formatting and allowed service in `public/photos/brand.mjs`.
+The page shell, `photos.css` and `postboy.mjs` own the travel artwork and silent
+Magic Builder loop. The movie loads only during transfer. The poster stays
+available when movement is reduced, data saving is requested or playback fails.
+The page keeps unresolved files in memory for retry. Reloading clears them.
+
 Run `node --test tests/photo-request-*.test.mjs` and
 `CHROME_CHANNEL=chrome node --test tests/photo-request.browser.mjs` for the guest flow.
+To test the production rewrite and security headers, run `pnpm build` and
+`pnpm start`, then set `AWG_PHOTO_TEST_ORIGIN` to the local origin for the
+browser command. The tests intercept the relay with synthetic responses.

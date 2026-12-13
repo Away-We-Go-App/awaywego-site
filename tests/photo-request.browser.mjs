@@ -19,7 +19,8 @@ before(async () => {
     const file = path.resolve(root, '.' + pathname);
     if (!file.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
     const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.css': 'text/css',
-      '.png': 'image/png', '.svg': 'image/svg+xml', '.ttf': 'font/ttf' };
+      '.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg',
+      '.mp4': 'video/mp4', '.webp': 'image/webp', '.woff2': 'font/woff2' };
     try {
       const data = await readFile(file);
       res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' }).end(data);
@@ -31,6 +32,52 @@ before(async () => {
 after(() => server && new Promise(resolve => server.close(resolve)));
 
 for (const [engine, browserType] of Object.entries({ chromium, webkit })) {
+  test(`${engine} reports confirmed progress with reduced motion, a rate limit and blocked video`, async t => {
+    const browser = await browserType.launch(engine === 'chromium' && process.env.CHROME_CHANNEL ?
+      { channel: process.env.CHROME_CHANNEL } : {});
+    const release = Promise.withResolvers();
+    t.after(() => { release.resolve(); return browser.close(); });
+    const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8000);
+    const attempts = [];
+    let mediaRequested = false;
+    await page.route('**/photos/postboy.mp4', route => { mediaRequested = true; return route.abort(); });
+    await page.route('**/photos/relay.json', route => route.fulfill({ json: { production: relay } }));
+    await page.route(relay + '*', async route => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': '*' } });
+      if (req.url() === relay) return route.fulfill({ json: { tripTitle: 'T'.repeat(80) } });
+      attempts.push(req.headers()['x-photo-id']);
+      if (attempts.length === 2) return route.fulfill({ status: 429, headers: {
+        'Retry-After': '2', 'Access-Control-Expose-Headers': 'Retry-After' } });
+      if (attempts.length === 3) await release.promise;
+      return route.fulfill({ json: { expiresAt: '2027-01-31T12:00:00Z' } });
+    });
+    await page.goto(origin + '/photos#production/' + 'C'.repeat(43));
+    await page.locator('#choose').waitFor();
+    const files = ['first.png', 'second.png'].map(name => ({ name, mimeType: 'image/png' }));
+    const buffer = await readFile(path.join(root, 'app-icon.png'));
+    await page.locator('#files').setInputFiles(files.map(file => ({ ...file, buffer })));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('#name').fill('June');
+    await page.locator('#send').click();
+    await page.getByText(/1 of 2 photos sent. Sending will resume at/).waitFor();
+    assert.equal(await page.locator('#progress').getAttribute('value'), '1');
+    assert.equal(mediaRequested, false);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    assert.equal(await page.locator('video').getAttribute('src'), null, 'no movie during a pause');
+    await page.waitForFunction(() => document.querySelector('video').error);
+    assert.equal(mediaRequested, true);
+    assert.equal(await page.locator('video').isVisible(), false);
+    assert.equal(await page.locator('#message').innerText(), '1 of 2 photos sent');
+    assert.equal(await page.locator('#again').isVisible(), false);
+    release.resolve();
+    await page.getByText('Sent 2 photos to the organizer').waitFor();
+    assert.equal(attempts.length, 3);
+    assert.equal(attempts[1], attempts[2]);
+  });
+
   test(`${engine} sends selected photos and retries only the missing receipt`, async () => {
     const browser = await browserType.launch(engine === 'chromium' && process.env.CHROME_CHANNEL ?
       {channel: process.env.CHROME_CHANNEL} : {});
