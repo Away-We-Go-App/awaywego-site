@@ -1,5 +1,6 @@
 import { printableJPEG } from './jpeg.mjs';
 import { retryRateLimited } from './retry.mjs';
+import { invitation, relayPattern } from './brand.mjs';
 
 const el = id => document.getElementById(id);
 const entries = [];
@@ -47,8 +48,11 @@ function render() {
   const pending = entries.filter(entry => !entry.expires && !entry.expired);
   const delivered = entries.filter(entry => entry.expires).length;
   if (entries.length <= collapsedSelectionCount) selectionExpanded = false;
-  const visibleEntries = selectionExpanded ? entries : entries.slice(0, collapsedSelectionCount);
-  el('selection').replaceChildren(...visibleEntries.map((entry, index) => {
+  // Keep the original numbering, IDs and send order. Only the review grid prioritizes unsent files.
+  const ordered = entries.filter(entry => !entry.expires).concat(entries.filter(entry => entry.expires));
+  const visibleEntries = selectionExpanded ? ordered : ordered.slice(0, collapsedSelectionCount);
+  el('selection').replaceChildren(...visibleEntries.map((entry, position) => {
+    const index = entries.indexOf(entry);
     const item = document.createElement('li');
     const image = document.createElement('img');
     image.src = entry.preview;
@@ -69,14 +73,10 @@ function render() {
         if (entry.uncertain) removedUnconfirmed++;
         URL.revokeObjectURL(entry.preview);
         entries.splice(index, 1);
-        render();
-        el('message').textContent = '';
-        if (removedUnconfirmed || entries.some(photo => photo.expires || photo.error)) {
-          showReceipt();
-          if (el('request').hidden) return;
-        }
+        updateSelection();
+        if (el('request').hidden) return;
         const remaining = el('selection').querySelectorAll('button');
-        (remaining[Math.min(index, remaining.length - 1)] ?? el('choose')).focus();
+        (remaining[Math.min(position, remaining.length - 1)] ?? el('choose')).focus();
       };
       item.append(remove);
     }
@@ -106,6 +106,13 @@ function clearSelection() {
   entries.length = 0;
   selectionExpanded = false;
   render();
+}
+
+function updateSelection(notice = '') {
+  render();
+  el('message').textContent = '';
+  if (removedUnconfirmed || entries.some(entry => entry.expires || entry.error)) showReceipt();
+  if (notice) el('message').textContent = [el('message').textContent, notice].filter(Boolean).join('\n');
 }
 
 function showReceipt(reason) {
@@ -141,6 +148,9 @@ function showReceipt(reason) {
   reason ??= entries.findLast(entry => entry.error)?.error;
   if (reason) messages.push(reason);
   if (unconfirmedNote) messages.push(unconfirmedNote);
+  if (closed && entries.some(entry => entry.uncertain && !entry.expires)) {
+    messages.push(`Some photos may have arrived. Check with ${owner} before resending.`);
+  }
   el('message').textContent = messages.join('\n');
   if (closed) {
     el('request').hidden = true;
@@ -152,50 +162,81 @@ function showReceipt(reason) {
 el('choose').onclick = () => el('files').click();
 el('selection-toggle').onclick = () => { selectionExpanded = !selectionExpanded; render(); el('selection-toggle').focus(); };
 el('files').onchange = () => {
-  for (const file of el('files').files) {
-    if (entries.length >= 100) { el('message').textContent = 'Choose up to 100 photos per batch.'; break; }
+  const files = Array.from(el('files').files);
+  const available = 100 - entries.length;
+  for (const file of files.slice(0, available)) {
     entries.push({ file, id: crypto.randomUUID(), preview: URL.createObjectURL(file) });
   }
   el('files').value = '';
-  render();
+  updateSelection(files.length > available ? 'Choose up to 100 photos per batch.' : '');
 };
 el('name').oninput = () => { el('name-error').textContent = ''; };
 
-el('request').onsubmit = async event => {
+function progress(wait) {
+  const sent = entries.filter(photo => photo.expires).length;
+  el('progress').max = entries.length;
+  el('progress').value = sent;
+  const count = `${sent} of ${entries.length} photo${entries.length === 1 ? '' : 's'} sent`;
+  const message = wait ? `${count}. Sending will resume at ${new Date(Date.now() + wait).toLocaleTimeString()}.` : count;
+  // A retry and the next file can start at the same confirmed count.
+  if (el('message').textContent === message) return;
+  el('message').textContent = message;
+  el('transfer').dispatchEvent(new CustomEvent('motion', { detail: !wait }));
+}
+
+function setSending(active) {
+  sending = active;
+  document.body.classList.toggle('sending', active);
+  el('transfer').hidden = !active;
+  el('keep-open').hidden = !active;
+  el('request').hidden = active;
+  if (active) {
+    el('sending-title').textContent = `Sending to ${owner}`;
+    el('sending-title').focus();
+    progress();
+  } else {
+    el('transfer').dispatchEvent(new CustomEvent('motion', { detail: false }));
+    render();
+  }
+}
+
+// Return in the name field can precede the consent text on a small screen.
+el('request').onsubmit = event => {
   event.preventDefault();
-  if (sending || closed || location.hash !== invitationHash) return;
+  el('send').focus();
+};
+el('send').onclick = async () => {
+  if (sending || closed || location.hash !== invitationHash || !el('request').reportValidity()) return;
   const name = el('name').value.trim();
   if (!name || nameLength(name) > 60 || new TextEncoder().encode(name).length > 4096 || /[\u0000-\u001f\u007f]/.test(name)) {
     el('name-error').textContent = 'Use a name or nickname up to 60 characters.';
     el('name').focus();
     return;
   }
-  sending = true;
-  render();
+  setSending(true);
   let pauseReason;
   try {
     for (const entry of entries) {
       if (location.hash !== invitationHash) return;
       if (entry.expires || entry.expired) continue;
-      el('message').textContent = `Sending photo ${entries.indexOf(entry) + 1} of ${entries.length}. Keep this page open.`;
       try {
         // Retain the exact bytes for a lost-response retry on this page.
         entry.jpeg ??= await printableJPEG(entry.file);
         entry.attempted = true;
         const ack = await retryRateLimited(
-          () => call({ headers: { 'Content-Type': 'image/jpeg', 'X-Request-Token': token,
-            'X-Photo-ID': entry.id, 'X-Sender-Name': encodeURIComponent(name) }, body: entry.jpeg }, true),
-          { onWait: delay => {
-            const seconds = Math.max(1, Math.ceil(delay / 1_000));
-            const sent = entries.filter(photo => photo.expires).length;
-            el('message').textContent = `${sent} of ${entries.length} sent. Sending will resume in ${seconds} second${seconds === 1 ? '' : 's'}. Keep this page open.`;
-          } }
+          () => {
+            progress();
+            return call({ headers: { 'Content-Type': 'image/jpeg', 'X-Request-Token': token,
+              'X-Photo-ID': entry.id, 'X-Sender-Name': encodeURIComponent(name) }, body: entry.jpeg }, true);
+          },
+          { onWait: progress }
         );
         const expires = Date.parse(ack.expiresAt);
         if (!Number.isFinite(expires)) throw new Error('Could not confirm this upload. Try again.');
         entry.expires = expires;
         entry.jpeg = null;
         entry.error = '';
+        progress();
       } catch (error) {
         if (location.hash !== invitationHash) return;
         entry.error = error instanceof TypeError ? 'Connection interrupted. Try again.' : error.message;
@@ -211,8 +252,7 @@ el('request').onsubmit = async event => {
       }
     }
   } finally {
-    sending = false;
-    render();
+    setSending(false);
   }
   showReceipt(pauseReason);
   if (!el('message').textContent) return;
@@ -238,25 +278,24 @@ async function openInvite() {
   try {
     const config = await fetch('/photos/relay.json', { cache: 'no-store', credentials: 'omit' }).then(response => response.json());
     relay = config[match[1]];
-    if (!relay || !/^https:\/\/[a-z0-9]{20}\.supabase\.co\/functions\/v1\/trip-photo-requests$/.test(relay)) {
+    if (typeof relay !== 'string' || !relayPattern.test(relay)) {
       el('occasion').textContent = 'Photo requests unavailable';
       el('intro').textContent = 'Ask the organizer to try again later.';
       return;
     }
     token = match[2];
     const info = await call({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'info', token }) });
-    owner = info.ownerName && info.ownerName !== 'The organizer' ? String(info.ownerName) : 'the organizer';
-    el('occasion').textContent = info.tripTitle || 'Trip photos';
-    const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-    const start = new Date(info.startDate + 'T00:00:00Z');
-    const end = new Date(info.endDate + 'T00:00:00Z');
-    if (Number.isFinite(start.getTime()) && Number.isFinite(end.getTime())) {
-      el('dates').textContent = format.formatRange(start, end);
+    const details = invitation(info);
+    owner = details.owner;
+    el('occasion').textContent = details.title;
+    if (details.dates) {
+      el('dates').textContent = details.dates;
       el('dates').hidden = false;
     }
-    el('intro').textContent = owner === 'the organizer' ? 'You’ve been invited to share photos for this trip book.' : `${owner} is collecting photos for this trip book.`;
-    el('consent').textContent = `${owner === 'the organizer' ? 'The organizer' : owner} will receive a copy of each photo to keep and use in their trip book. Uncollected uploads expire after 72 hours.`;
+    el('intro').textContent = details.intro;
+    el('consent').textContent = details.consent;
     el('request').hidden = false;
+    document.body.classList.add('invited');
     render();
   } catch (error) {
     if (error.status === 404 || error.status === 410) {
